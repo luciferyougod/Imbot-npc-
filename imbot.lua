@@ -1,5 +1,6 @@
 -- AIM V8 (Jugadores + NPCs) | Cabeza / Torso | Enemigos vs Aliados
 -- Menú cuadrado redimensionable | Carpetas | Botones arrastrables (móvil y PC)
+-- Detección de muertos: suelta al NPC/jugador muerto al instante
 -- LocalScript (StarterPlayer > StarterPlayerScripts)
 
 local Players = game:GetService("Players")
@@ -44,7 +45,13 @@ local Target = nil
 -- ===== REGISTRO DE HUMANOIDES =====
 local Humanoides = {}
 local function Registrar(obj)
-    if obj:IsA("Humanoid") then Humanoides[obj] = true end
+    if obj:IsA("Humanoid") then
+        Humanoides[obj] = true
+        -- Al morir suelta ese objetivo de inmediato (no espera al siguiente frame)
+        obj.Died:Connect(function()
+            if Target == obj then Target = nil end
+        end)
+    end
 end
 for _, obj in ipairs(Workspace:GetDescendants()) do Registrar(obj) end
 Workspace.DescendantAdded:Connect(Registrar)
@@ -98,7 +105,19 @@ end
 local function Evaluar(hum)
     local modelo = hum and hum.Parent
     if not modelo or not modelo:IsA("Model") then return end
-    if hum.Health <= 0 or modelo:FindFirstChild("Ragdoll") then return end
+
+    -- ===== DETECCIÓN DE MUERTOS (único cambio respecto al original) =====
+    -- 1) Sin salud
+    if hum.Health <= 0 then return end
+    -- 2) Estado muerto del Humanoid (cubre juegos que no tocan Health al caer)
+    if hum:GetState() == Enum.HumanoidStateType.Dead then return end
+    -- 3) Sin raíz (cuerpo destruido / ragdoll sin HumanoidRootPart)
+    if not modelo:FindFirstChild("HumanoidRootPart") then return end
+    -- 4) Nombres comunes de cadáver/ragdoll (busca dentro de todo el modelo)
+    if modelo:FindFirstChild("Ragdoll", true) or modelo:FindFirstChild("Dead", true)
+        or modelo:FindFirstChild("Corpse", true) or modelo:FindFirstChild("Cadaver", true) then
+        return
+    end
 
     local ok, tipo, jugador = EsObjetivo(modelo)
     if not ok then return end
@@ -450,9 +469,14 @@ RunService:BindToRenderStep("AimV8", Enum.RenderPriority.Camera.Value + 1, funct
     local camara = Workspace.CurrentCamera
     if not camara then return end
 
-    local parte, modelo, jugador, tipo, _
+    local parte, modelo, jugador, tipo
     if Config.Activo then
-        if Target then parte, _, modelo, jugador, tipo = Evaluar(Target) end
+        if Target then
+            parte, _, modelo, jugador, tipo = Evaluar(Target)
+            if not parte then
+                Target = nil -- el objetivo ya no es válido (murió / cayó): se suelta al instante
+            end
+        end
         if not parte then
             Target = BuscarObjetivo()
             if Target then parte, _, modelo, jugador, tipo = Evaluar(Target) end
